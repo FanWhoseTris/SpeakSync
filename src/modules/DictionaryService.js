@@ -6,7 +6,13 @@ const cache = new Map();
  * Tạo liên kết tra cứu ngoài (fallback luôn hoạt động kể cả khi API lỗi/offline).
  */
 export function buildExternalLinks(word, lang = 'en-US') {
-  const clean = encodeURIComponent(String(word || '').trim());
+  const rawWord = String(word || '').trim();
+  const clean = encodeURIComponent(rawWord);
+  const imageLink = {
+    label: 'Hình ảnh',
+    url: `https://www.google.com/search?tbm=isch&q=${clean}`,
+    kind: 'image',
+  };
 
   if (isEnglish(lang)) {
     return [
@@ -22,6 +28,7 @@ export function buildExternalLinks(word, lang = 'en-US') {
         label: 'Oxford',
         url: `https://www.oxfordlearnersdictionaries.com/definition/english/${clean.toLowerCase()}`,
       },
+      imageLink,
     ];
   }
 
@@ -39,6 +46,7 @@ export function buildExternalLinks(word, lang = 'en-US') {
         label: 'Wiktionary',
         url: `https://vi.wiktionary.org/wiki/${clean}`,
       },
+      imageLink,
     ];
   }
 
@@ -55,6 +63,7 @@ export function buildExternalLinks(word, lang = 'en-US') {
       label: 'VTudien',
       url: `https://vtudien.com/viet-anh/dictionary/nghia-cua-tu-${clean}`,
     },
+    imageLink,
   ];
 }
 

@@ -41,6 +41,21 @@ describe('Tokenizer', () => {
     assert.equal(tokens[1].word, '行');
     assert.equal(tokens[1].pinyin, 'háng');
   });
+
+  it('chia đoạn (chunk) theo dấu kết câu và xuống dòng cho EN/ZH', () => {
+    const en = Tokenizer.tokenizeText('First sentence. Second one!\nThird line?', 'en-US');
+    const enChunks = Tokenizer.splitTokensIntoChunks(en);
+    assert.equal(enChunks.length, 3);
+    assert.equal(enChunks[0].startIndex, 0);
+    assert.equal(enChunks[0].endIndex, 1);
+    assert.equal(Tokenizer.reconstructChunkText(en, enChunks[1], 'en-US'), 'Second one!');
+    assert.equal(Tokenizer.findChunkIndexForToken(enChunks, 4), 2);
+
+    const zh = Tokenizer.tokenizeText('你好。今天天气很好！我们去散步吧？', 'zh-CN');
+    const zhChunks = Tokenizer.splitTokensIntoChunks(zh);
+    assert.equal(zhChunks.length, 3);
+    assert.equal(Tokenizer.reconstructChunkText(zh, zhChunks[0], 'zh-CN'), '你好。');
+  });
 });
 
 describe('CharDiffEngine', () => {

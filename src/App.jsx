@@ -49,7 +49,14 @@ export default function App() {
   );
   const [tokenStates, setTokenStates] = useState({});
   const [currentIndex, setCurrentIndex] = useState(0);
+  const [chunkMode, setChunkMode] = useState(false);
   const [retryMode, setRetryMode] = useState(false);
+
+  const chunks = useMemo(() => Tokenizer.splitTokensIntoChunks(tokens), [tokens]);
+  const currentChunkIndex = useMemo(
+    () => Tokenizer.findChunkIndexForToken(chunks, currentIndex),
+    [chunks, currentIndex]
+  );
 
   const [speechState, setSpeechState] = useState('idle');
   const [speechRate, setSpeechRate] = useState(1.0);
@@ -241,6 +248,8 @@ export default function App() {
       setScoreModalOpen(false);
       setTokens(newTokens);
       tokensRef.current = newTokens;
+      const newChunks = Tokenizer.splitTokensIntoChunks(newTokens);
+      setChunkMode(newTokens.length > 80 && newChunks.length > 1);
       setTokenStates({});
       tokenStatesRef.current = {};
       setCurrentIndex(0);
@@ -305,6 +314,20 @@ export default function App() {
     setCurrentIndex(clamped);
     setSegmentInterim('');
     speechRef.current?.resetAnchor();
+  }, []);
+
+  const handlePrevChunk = useCallback(() => {
+    if (!chunks.length || currentChunkIndex <= 0) return;
+    jumpToIndex(chunks[currentChunkIndex - 1].startIndex);
+  }, [chunks, currentChunkIndex, jumpToIndex]);
+
+  const handleNextChunk = useCallback(() => {
+    if (!chunks.length || currentChunkIndex >= chunks.length - 1) return;
+    jumpToIndex(chunks[currentChunkIndex + 1].startIndex);
+  }, [chunks, currentChunkIndex, jumpToIndex]);
+
+  const handleToggleChunkMode = useCallback(() => {
+    setChunkMode((prev) => !prev);
   }, []);
 
   // Bỏ qua từ hiện tại (Skip)
@@ -374,16 +397,27 @@ export default function App() {
     [speechRate]
   );
 
-  // Nghe cả đoạn bằng TTS
+  // Nghe cả đoạn bằng TTS (nếu đang bật chế độ chia đoạn thì đọc đúng đoạn hiện tại)
   const handlePlayAll = useCallback(() => {
     if (!tokensRef.current.length) return;
     // Tắt mic trước khi đọc mẫu để mic không tự thu lại tiếng TTS
     if (speechRef.current?.shouldListen) {
       stopMic();
     }
-    const textToSpeak = retryMode
-      ? tokensRef.current.map((t) => t.word).join(langRef.current.startsWith('zh') ? '，' : ', ')
-      : activeText;
+    let textToSpeak;
+    if (retryMode) {
+      textToSpeak = tokensRef.current
+        .map((t) => t.word)
+        .join(langRef.current.startsWith('zh') ? '，' : ', ');
+    } else if (chunkMode && chunks.length > 1 && chunks[currentChunkIndex]) {
+      textToSpeak = Tokenizer.reconstructChunkText(
+        tokensRef.current,
+        chunks[currentChunkIndex],
+        langRef.current
+      );
+    } else {
+      textToSpeak = activeText;
+    }
 
     TTSController.speak(textToSpeak, langRef.current, {
       rate: speechRate,
@@ -394,7 +428,7 @@ export default function App() {
         setBanner({ type: 'warning', message: msg });
       },
     });
-  }, [activeText, retryMode, speechRate, stopMic]);
+  }, [activeText, chunkMode, chunks, currentChunkIndex, retryMode, speechRate, stopMic]);
 
   const handleStopTTS = useCallback(() => {
     TTSController.stop();
@@ -612,6 +646,12 @@ export default function App() {
         segmentInterim={segmentInterim}
         onClearTranscript={handleClearTranscript}
         stats={stats}
+        chunks={chunks}
+        chunkMode={chunkMode}
+        currentChunkIndex={currentChunkIndex}
+        onPrevChunk={handlePrevChunk}
+        onNextChunk={handleNextChunk}
+        onToggleChunkMode={handleToggleChunkMode}
       />
 
       <ControlBar

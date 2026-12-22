@@ -315,11 +315,74 @@ export function buildRetryTokens(failedTokens, lang = 'en-US') {
   return unique;
 }
 
+/**
+ * Tách danh sách token thành các đoạn/câu ngắn theo xuống dòng hoặc dấu kết câu
+ * (. ! ? 。 ！ ？). Mỗi chunk lưu chỉ số gốc [startIndex, endIndex] (inclusive)
+ * để dùng chung tokenStates và currentIndex trên toàn bài.
+ */
+export function splitTokensIntoChunks(tokens) {
+  if (!Array.isArray(tokens) || tokens.length === 0) return [];
+
+  const chunks = [];
+  let start = 0;
+
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i];
+    const hasSentenceEnd = /[.!?。！？]/.test(t.trailingPunct || '');
+    const isBreak = Boolean(t.lineBreakAfter) || hasSentenceEnd;
+    const isLast = i === tokens.length - 1;
+
+    if (isBreak || isLast) {
+      chunks.push({
+        id: chunks.length,
+        startIndex: start,
+        endIndex: i,
+        count: i - start + 1,
+      });
+      start = i + 1;
+    }
+  }
+
+  return chunks;
+}
+
+/**
+ * Tìm index của chunk chứa tokenIndex.
+ */
+export function findChunkIndexForToken(chunks, tokenIndex) {
+  if (!Array.isArray(chunks) || chunks.length === 0) return 0;
+  for (let i = 0; i < chunks.length; i++) {
+    if (tokenIndex >= chunks[i].startIndex && tokenIndex <= chunks[i].endIndex) {
+      return i;
+    }
+  }
+  return tokenIndex < chunks[0].startIndex ? 0 : chunks.length - 1;
+}
+
+/**
+ * Khôi phục văn bản tự nhiên của 1 đoạn chunk để phát âm TTS.
+ */
+export function reconstructChunkText(tokens, chunk, lang = 'en-US') {
+  if (!chunk || !Array.isArray(tokens)) return '';
+  const zh = isChinese(lang);
+  let out = '';
+  for (let i = chunk.startIndex; i <= chunk.endIndex && i < tokens.length; i++) {
+    const t = tokens[i];
+    out += `${t.leadingPunct || ''}${t.word}${t.trailingPunct || ''}`;
+    if (t.lineBreakAfter) out += '\n';
+    else if (t.spaceAfter && !zh) out += ' ';
+  }
+  return out.trim();
+}
+
 export const Tokenizer = {
   tokenizeText,
   tokenizeTranscript,
   normalizeForCompare,
   buildRetryTokens,
+  splitTokensIntoChunks,
+  findChunkIndexForToken,
+  reconstructChunkText,
   isChinese,
   isVietnamese,
   isEnglish,

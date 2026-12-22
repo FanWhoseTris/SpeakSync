@@ -53,7 +53,7 @@ export function InputPanel({
             </>
           ) : (
             <>
-              <ChevronDown size={15} /> Đổi văn bản
+              <ChevronDown size={15} /> Mở rộng
             </>
           )}
         </button>

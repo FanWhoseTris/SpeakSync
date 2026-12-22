@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { Crosshair, ExternalLink, Loader2, Volume2, X } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Check, Copy, Crosshair, ExternalLink, Image as ImageIcon, Loader2, Volume2, X } from 'lucide-react';
 import { DictionaryService } from '../modules/DictionaryService.js';
 import { isChinese } from '../modules/Tokenizer.js';
 
@@ -11,11 +11,62 @@ export function DictionaryPopover({
   onJumpToToken,
 }) {
   const [result, setResult] = useState(null);
+  const [copiedKey, setCopiedKey] = useState('');
+  const copyTimerRef = useRef(null);
 
   const token = target?.token;
   const word = token?.word || '';
   const pinyinText = token?.pinyin || '';
   const lookupKey = word ? `${lang}:${word}:${pinyinText}` : '';
+  const isCopied = Boolean(lookupKey) && copiedKey === lookupKey;
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) {
+        clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleCopyWord = async () => {
+    if (!word) return;
+    let ok = false;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(word);
+        ok = true;
+      }
+    } catch {
+      ok = false;
+    }
+
+    if (!ok) {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = word;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+        ok = true;
+      } catch {
+        ok = false;
+      }
+    }
+
+    if (ok) {
+      setCopiedKey(lookupKey);
+      if (copyTimerRef.current) {
+        clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = setTimeout(() => {
+        setCopiedKey((prev) => (prev === lookupKey ? '' : prev));
+      }, 1500);
+    }
+  };
 
   useEffect(() => {
     if (!word) return;
@@ -47,23 +98,28 @@ export function DictionaryPopover({
 
   if (!token) return null;
 
-  // Tính toán vị trí popover thông minh để không bị tràn màn hình
+  // Tính toán vị trí popover thông minh để không bị tràn khỏi khung nhìn
   const rect = target.rect;
-  const popWidth = Math.min(360, window.innerWidth - 24);
-  const popHeightGuess = 340;
+  const popWidth = Math.min(410, window.innerWidth - 24);
+  const maxPopHeight = Math.min(460, window.innerHeight - 24);
   let left = window.innerWidth / 2 - popWidth / 2;
-  let top = Math.max(20, window.innerHeight / 2 - popHeightGuess / 2);
+  let top = Math.max(12, window.innerHeight / 2 - maxPopHeight / 2);
+  let dynamicMaxHeight = maxPopHeight;
 
   if (rect) {
     left = Math.min(
       Math.max(12, rect.left + rect.width / 2 - popWidth / 2),
       window.innerWidth - popWidth - 12
     );
-    const spaceBelow = window.innerHeight - rect.bottom - 14;
-    if (spaceBelow >= 260) {
-      top = rect.bottom + 10;
+    const spaceBelow = window.innerHeight - rect.bottom - 18;
+    const spaceAbove = rect.top - 18;
+
+    if (spaceBelow >= 280 || spaceBelow >= spaceAbove) {
+      top = rect.bottom + 8;
+      dynamicMaxHeight = Math.max(200, Math.min(460, spaceBelow));
     } else {
-      top = Math.max(12, rect.top - Math.min(popHeightGuess, rect.top - 14));
+      dynamicMaxHeight = Math.max(200, Math.min(460, spaceAbove));
+      top = Math.max(12, rect.top - dynamicMaxHeight - 8);
     }
   }
 
@@ -75,7 +131,7 @@ export function DictionaryPopover({
       <div className="dict-backdrop" onClick={onClose} aria-hidden="true" />
       <aside
         className="dict-popover"
-        style={{ left, top }}
+        style={{ left, top, width: popWidth, maxHeight: dynamicMaxHeight }}
         role="dialog"
         aria-label={`Tra nghĩa từ ${token.word}`}
       >
@@ -99,25 +155,41 @@ export function DictionaryPopover({
         <div className="dict-jump-row">
           <button
             type="button"
-            className="btn"
-            style={{ flex: 1, padding: '7px 10px', fontSize: '0.82rem' }}
+            className="btn dict-action-btn"
             onClick={() => onSpeakWord(token.word)}
           >
-            <Volume2 size={15} color="var(--color-accent)" />
+            <Volume2 size={14} color="var(--color-accent)" />
             Nghe phát âm
           </button>
           <button
             type="button"
-            className="btn"
-            style={{ padding: '7px 10px', fontSize: '0.82rem' }}
+            className="btn dict-action-btn"
             onClick={() => {
               onJumpToToken(target.index);
               onClose();
             }}
             title="Chuyển con trỏ đọc tới từ này"
           >
-            <Crosshair size={15} />
+            <Crosshair size={14} />
             Đọc từ đây
+          </button>
+          <button
+            type="button"
+            className={`btn dict-action-btn ${isCopied ? 'btn-copied' : ''}`}
+            onClick={handleCopyWord}
+            title="Sao chép từ vựng vào clipboard (dán nhanh vào Anki)"
+          >
+            {isCopied ? (
+              <>
+                <Check size={14} />
+                Đã copy
+              </>
+            ) : (
+              <>
+                <Copy size={14} />
+                Copy
+              </>
+            )}
           </button>
         </div>
 
@@ -168,6 +240,7 @@ export function DictionaryPopover({
               rel="noopener noreferrer"
               className="dict-link"
             >
+              {link.kind === 'image' && <ImageIcon size={12} color="var(--color-accent)" />}
               <span>{link.label}</span>
               <ExternalLink size={12} />
             </a>

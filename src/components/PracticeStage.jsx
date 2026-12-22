@@ -1,5 +1,14 @@
 import React, { useEffect, useRef } from 'react';
-import { Mic, RotateCcw, Trash2, AlertCircle } from 'lucide-react';
+import {
+  AlertCircle,
+  ChevronLeft,
+  ChevronRight,
+  Layers,
+  List,
+  Mic,
+  RotateCcw,
+  Trash2,
+} from 'lucide-react';
 import { isChinese } from '../modules/Tokenizer.js';
 
 export function PracticeStage({
@@ -16,23 +25,42 @@ export function PracticeStage({
   segmentInterim,
   onClearTranscript,
   stats,
+  chunks,
+  chunkMode,
+  currentChunkIndex,
+  onPrevChunk,
+  onNextChunk,
+  onToggleChunkMode,
 }) {
   const currentRef = useRef(null);
+  const stageRef = useRef(null);
   const zh = isChinese(lang);
 
-  // Cuộn mượt tới từ đang đứng nếu vượt khung nhìn
+  // Tự động cuộn mượt bên trong Reading Box để từ đang đọc luôn ở giữa khung nhìn
   useEffect(() => {
-    if (currentRef.current) {
+    if (currentRef.current && stageRef.current) {
       currentRef.current.scrollIntoView({
         behavior: 'smooth',
-        block: 'nearest',
+        block: 'center',
         inline: 'nearest',
       });
     }
-  }, [currentIndex]);
+  }, [currentIndex, chunkMode, currentChunkIndex]);
+
+  const activeChunk =
+    chunkMode && chunks?.length > 0
+      ? chunks[Math.min(currentChunkIndex, chunks.length - 1)]
+      : null;
+
+  const visibleStart = activeChunk ? activeChunk.startIndex : 0;
+  const visibleEnd = activeChunk ? activeChunk.endIndex : tokens.length - 1;
+  const visibleTokens =
+    tokens.length > 0 ? tokens.slice(visibleStart, visibleEnd + 1) : [];
 
   const progressPct =
-    tokens.length > 0 ? Math.min(100, Math.round((Math.min(currentIndex, tokens.length) / tokens.length) * 100)) : 0;
+    tokens.length > 0
+      ? Math.min(100, Math.round((Math.min(currentIndex, tokens.length) / tokens.length) * 100))
+      : 0;
 
   const statusLabel =
     speechState === 'listening'
@@ -43,8 +71,10 @@ export function PracticeStage({
           ? 'Lỗi micro'
           : 'Micro đang tắt';
 
+  const hasMultipleChunks = chunks && chunks.length > 1;
+
   return (
-    <section className="card">
+    <section className="card practice-card">
       <div className="stage-header">
         <div className="stage-meta">
           <div className={`status-pill ${speechState}`}>
@@ -75,19 +105,66 @@ export function PracticeStage({
           </div>
         </div>
 
-        <div className="legend">
-          <span className="legend-item">
-            <span className="legend-dot current" /> Đang đọc
-          </span>
-          <span className="legend-item">
-            <span className="legend-dot correct" /> Đúng
-          </span>
-          <span className="legend-item">
-            <span className="legend-dot wrong" /> Sai / thiếu âm
-          </span>
-          <span className="legend-item">
-            <span className="legend-dot skip" /> Bỏ qua
-          </span>
+        <div className="stage-header-right">
+          {hasMultipleChunks && (
+            <div className="chunk-controls">
+              {chunkMode && (
+                <>
+                  <button
+                    type="button"
+                    className="icon-btn chunk-btn"
+                    onClick={onPrevChunk}
+                    disabled={currentChunkIndex <= 0}
+                    title="Chuyển về đoạn/câu trước"
+                  >
+                    <ChevronLeft size={14} />
+                    <span>Đoạn trước</span>
+                  </button>
+                  <span className="chunk-indicator">
+                    Đoạn {currentChunkIndex + 1}/{chunks.length}
+                  </span>
+                  <button
+                    type="button"
+                    className="icon-btn chunk-btn"
+                    onClick={onNextChunk}
+                    disabled={currentChunkIndex >= chunks.length - 1}
+                    title="Chuyển sang đoạn/câu tiếp theo"
+                  >
+                    <span>Đoạn tiếp</span>
+                    <ChevronRight size={14} />
+                  </button>
+                </>
+              )}
+              <button
+                type="button"
+                className={`icon-btn chunk-btn ${chunkMode ? 'active' : ''}`}
+                onClick={onToggleChunkMode}
+                title={
+                  chunkMode
+                    ? 'Hiển thị toàn bộ văn bản cùng lúc'
+                    : 'Chia văn bản thành từng đoạn/câu ngắn để dễ luyện'
+                }
+              >
+                {chunkMode ? <List size={14} /> : <Layers size={14} />}
+                <span>{chunkMode ? 'Xem toàn bộ' : 'Xem theo đoạn'}</span>
+              </button>
+            </div>
+          )}
+
+          <div className="legend">
+            <span className="legend-item">
+              <span className="legend-dot current" /> Đang đọc
+            </span>
+            <span className="legend-item">
+              <span className="legend-dot correct" /> Đúng
+            </span>
+            <span className="legend-item">
+              <span className="legend-dot wrong" /> Sai / thiếu âm
+            </span>
+            <span className="legend-item">
+              <span className="legend-dot skip" /> Bỏ qua
+            </span>
+          </div>
         </div>
       </div>
 
@@ -95,14 +172,18 @@ export function PracticeStage({
         <div className="progress-fill" style={{ width: `${progressPct}%` }} />
       </div>
 
-      <div className={`tokens-stage ${zh ? 'zh' : ''} ${zh && showPinyin ? 'with-pinyin' : ''}`}>
+      <div
+        ref={stageRef}
+        className={`tokens-stage ${zh ? 'zh' : ''} ${zh && showPinyin ? 'with-pinyin' : ''}`}
+      >
         {tokens.length === 0 ? (
           <div className="token-empty">
             Chưa có văn bản mẫu. Hãy nhập đoạn văn ở phía trên và bấm{' '}
             <strong>Nạp văn bản &amp; Bắt đầu luyện</strong>.
           </div>
         ) : (
-          tokens.map((token, idx) => {
+          visibleTokens.map((token, localIdx) => {
+            const idx = visibleStart + localIdx;
             const state = tokenStates[idx];
             const status = state?.status || 'pending';
             const isCurrent = idx === currentIndex;
@@ -162,7 +243,9 @@ export function PracticeStage({
                   {token.trailingPunct && <span className="punct">{token.trailingPunct}</span>}
                 </span>
 
-                {token.lineBreakAfter && <span className="line-break" aria-hidden="true" />}
+                {token.lineBreakAfter && idx < visibleEnd && (
+                  <span className="line-break" aria-hidden="true" />
+                )}
               </React.Fragment>
             );
           })
@@ -171,7 +254,7 @@ export function PracticeStage({
 
       <div className="stage-hint">
         <span>
-          Mẹo: Bấm trực tiếp vào bất kỳ từ nào để nghe phát âm &amp; tra nghĩa nhanh.
+          Mẹo: Bấm trực tiếp vào bất kỳ từ nào để nghe phát âm, copy nhanh vào Anki &amp; tra nghĩa.
         </span>
         {currentIndex >= tokens.length && tokens.length > 0 && (
           <span style={{ color: 'var(--color-correct)', fontWeight: 700 }}>
@@ -183,7 +266,10 @@ export function PracticeStage({
       <div style={{ borderTop: '1px solid var(--border)' }} className="transcript-box">
         <div className="transcript-header">
           <div className="transcript-header-left">
-            <Mic size={15} color={speechState === 'listening' ? 'var(--color-correct)' : 'var(--text-muted)'} />
+            <Mic
+              size={15}
+              color={speechState === 'listening' ? 'var(--color-correct)' : 'var(--text-muted)'}
+            />
             <span>Transcript trực tiếp (những gì mic nghe được)</span>
           </div>
           <div style={{ display: 'flex', gap: 6 }}>
@@ -191,7 +277,7 @@ export function PracticeStage({
               <button
                 type="button"
                 className="icon-btn"
-                style={{ height: 28, padding: '0 9px', fontSize: '0.76rem' }}
+                style={{ height: 26, padding: '0 9px', fontSize: '0.74rem' }}
                 onClick={onClearTranscript}
                 title="Xóa transcript hiển thị"
               >
@@ -203,8 +289,12 @@ export function PracticeStage({
               <button
                 type="button"
                 className="icon-btn"
-                style={{ height: 28, padding: '0 9px', fontSize: '0.76rem' }}
-                onClick={() => onTokenClick(Math.min(currentIndex, tokens.length - 1), null, { speakOnly: true })}
+                style={{ height: 26, padding: '0 9px', fontSize: '0.74rem' }}
+                onClick={() =>
+                  onTokenClick(Math.min(currentIndex, tokens.length - 1), null, {
+                    speakOnly: true,
+                  })
+                }
                 title="Nghe lại từ hiện tại (Phím R)"
               >
                 <RotateCcw size={13} />
@@ -222,7 +312,8 @@ export function PracticeStage({
             </>
           ) : (
             <span className="transcript-placeholder">
-              Bấm “Bắt đầu đọc” (hoặc phím Space) rồi đọc to văn bản mẫu. Nội dung mic nghe được sẽ hiển thị tại đây...
+              Bấm “Bắt đầu đọc” (hoặc phím Space) rồi đọc to văn bản mẫu. Nội dung mic nghe được sẽ
+              hiển thị tại đây...
             </span>
           )}
         </div>
