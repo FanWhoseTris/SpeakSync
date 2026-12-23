@@ -26,6 +26,7 @@ export function ControlBar({
   onPrevWrong,
   onFinishAndScore,
   onPlayAll,
+  onPlayCurrentWord,
   onStopTTS,
   onLookupCurrent,
   onResetSession,
@@ -142,6 +143,18 @@ export function ControlBar({
         </div>
 
         <div className="control-group">
+          <button
+            type="button"
+            className="btn"
+            onClick={onPlayCurrentWord}
+            disabled={!hasTokens}
+            title="Nghe lại phát âm của từ hiện tại (Phím R)"
+          >
+            <RotateCcw size={15} color="var(--color-accent)" />
+            <span>Nghe từ</span>
+            <span className="kbd">R</span>
+          </button>
+
           <button
             type="button"
             className="btn"

@@ -5,9 +5,6 @@ import {
   ChevronRight,
   Layers,
   List,
-  Mic,
-  RotateCcw,
-  Trash2,
 } from 'lucide-react';
 import { isChinese } from '../modules/Tokenizer.js';
 
@@ -21,9 +18,6 @@ export function PracticeStage({
   retryMode,
   onExitRetryMode,
   onTokenClick,
-  fullFinal,
-  segmentInterim,
-  onClearTranscript,
   stats,
   chunks,
   chunkMode,
@@ -178,7 +172,7 @@ export function PracticeStage({
       >
         {tokens.length === 0 ? (
           <div className="token-empty">
-            Chưa có văn bản mẫu. Hãy nhập đoạn văn ở phía trên và bấm{' '}
+            Chưa có văn bản mẫu. Hãy nhập đoạn văn ở cột bên trái và bấm{' '}
             <strong>Nạp văn bản &amp; Bắt đầu luyện</strong>.
           </div>
         ) : (
@@ -261,62 +255,6 @@ export function PracticeStage({
             Đã đi hết đoạn văn — Bấm “Chấm điểm” để xem tổng kết!
           </span>
         )}
-      </div>
-
-      <div style={{ borderTop: '1px solid var(--border)' }} className="transcript-box">
-        <div className="transcript-header">
-          <div className="transcript-header-left">
-            <Mic
-              size={15}
-              color={speechState === 'listening' ? 'var(--color-correct)' : 'var(--text-muted)'}
-            />
-            <span>Transcript trực tiếp (những gì mic nghe được)</span>
-          </div>
-          <div style={{ display: 'flex', gap: 6 }}>
-            {(fullFinal || segmentInterim) && (
-              <button
-                type="button"
-                className="icon-btn"
-                style={{ height: 26, padding: '0 9px', fontSize: '0.74rem' }}
-                onClick={onClearTranscript}
-                title="Xóa transcript hiển thị"
-              >
-                <Trash2 size={13} />
-                Xóa
-              </button>
-            )}
-            {tokens.length > 0 && (
-              <button
-                type="button"
-                className="icon-btn"
-                style={{ height: 26, padding: '0 9px', fontSize: '0.74rem' }}
-                onClick={() =>
-                  onTokenClick(Math.min(currentIndex, tokens.length - 1), null, {
-                    speakOnly: true,
-                  })
-                }
-                title="Nghe lại từ hiện tại (Phím R)"
-              >
-                <RotateCcw size={13} />
-                Nghe từ <span className="kbd">R</span>
-              </button>
-            )}
-          </div>
-        </div>
-
-        <div className="transcript-content" aria-live="polite">
-          {fullFinal || segmentInterim ? (
-            <>
-              {fullFinal && <span>{fullFinal} </span>}
-              {segmentInterim && <span className="transcript-interim">{segmentInterim}</span>}
-            </>
-          ) : (
-            <span className="transcript-placeholder">
-              Bấm “Bắt đầu đọc” (hoặc phím Space) rồi đọc to văn bản mẫu. Nội dung mic nghe được sẽ
-              hiển thị tại đây...
-            </span>
-          )}
-        </div>
       </div>
     </section>
   );

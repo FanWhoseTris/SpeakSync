@@ -21,6 +21,17 @@ function buildLCSTable(a, b) {
 }
 
 /**
+ * Tính độ dài tiền tố khớp chung giữa 2 mảng ký tự đã chuẩn hóa.
+ */
+function commonPrefixLength(a, b) {
+  let len = 0;
+  while (len < a.length && len < b.length && a[len] === b[len]) {
+    len++;
+  }
+  return len;
+}
+
+/**
  * So khớp tiền tố trước (nhanh, trực quan cho trường hợp "stopped" vs "stop"),
  * kết hợp LCS cho phần còn lại để đảm bảo mỗi ký tự khớp đều tô xanh lá và
  * phần thiếu/sai tô đỏ ngay trong cùng một từ.
@@ -28,7 +39,10 @@ function buildLCSTable(a, b) {
  * Trả về:
  * - segments: [{ text, status: 'match' | 'missing' | 'wrong' }]
  * - extraChars: string (ký tự thừa người đọc phát âm thêm nếu có)
- * - similarity: số thực [0..1]
+ * - similarity: số thực [0..1] (matchedCount / maxLen)
+ * - coverage: số thực [0..1] (matchedCount / expectedLen)
+ * - prefixLen: số ký tự đầu tiên khớp liên tiếp
+ * - expectedLen: số ký tự mẫu đã chuẩn hóa
  * - isExact: boolean
  * - matchedCount: số ký tự mẫu đã khớp
  * - spoken: chuỗi đã chuẩn hóa mà STT nghe được
@@ -43,6 +57,9 @@ export function diffChars(expectedWord, spokenWord, lang = 'en-US') {
       segments: [],
       extraChars: spkNorm.join(''),
       similarity: spkNorm.length === 0 ? 1 : 0,
+      coverage: spkNorm.length === 0 ? 1 : 0,
+      prefixLen: 0,
+      expectedLen: 0,
       isExact: spkNorm.length === 0,
       matchedCount: 0,
       spoken: spkNorm.join(''),
@@ -54,6 +71,9 @@ export function diffChars(expectedWord, spokenWord, lang = 'en-US') {
       segments: [{ text: displayChars.join(''), status: 'missing' }],
       extraChars: '',
       similarity: 0,
+      coverage: 0,
+      prefixLen: 0,
+      expectedLen: expNorm.length,
       isExact: false,
       matchedCount: 0,
       spoken: '',
@@ -66,6 +86,9 @@ export function diffChars(expectedWord, spokenWord, lang = 'en-US') {
       segments: [{ text: displayChars.join(''), status: 'match' }],
       extraChars: '',
       similarity: 1,
+      coverage: 1,
+      prefixLen: expNorm.length,
+      expectedLen: expNorm.length,
       isExact: true,
       matchedCount: expNorm.length,
       spoken: spkNorm.join(''),
@@ -77,14 +100,7 @@ export function diffChars(expectedWord, spokenWord, lang = 'en-US') {
   const alignedDisplay = expCaseChars.length === expNorm.length ? expCaseChars : expNorm;
 
   // 2. Tách tiền tố khớp chung để ưu tiên hiển thị mượt ("stopped" vs "stop")
-  let prefixLen = 0;
-  while (
-    prefixLen < expNorm.length &&
-    prefixLen < spkNorm.length &&
-    expNorm[prefixLen] === spkNorm[prefixLen]
-  ) {
-    prefixLen++;
-  }
+  const prefixLen = commonPrefixLength(expNorm, spkNorm);
 
   // 3. Chạy LCS trên phần đuôi còn lại
   const expRest = expNorm.slice(prefixLen);
@@ -121,13 +137,11 @@ export function diffChars(expectedWord, spokenWord, lang = 'en-US') {
       matchedCount++;
       rawStatuses.push({ char: alignedDisplay[prefixLen + k], status: 'match' });
     } else {
-      // Nếu có ký tự nói thừa ở vị trí tương ứng, đánh dấu 'wrong'; nếu thiếu thì 'missing'
       const hasSpoken = spkRest.length > 0;
       rawStatuses.push({ char: alignedDisplay[prefixLen + k], status: hasSpoken ? 'wrong' : 'missing' });
     }
   }
 
-  // Gom các ký tự cùng trạng thái liên tiếp
   const segments = [];
   for (const item of rawStatuses) {
     const last = segments[segments.length - 1];
@@ -141,11 +155,15 @@ export function diffChars(expectedWord, spokenWord, lang = 'en-US') {
   const extraChars = spkRest.filter((_, idx) => !spkMatched[idx]).join('');
   const maxLen = Math.max(expNorm.length, spkNorm.length);
   const similarity = maxLen > 0 ? matchedCount / maxLen : 0;
+  const coverage = expNorm.length > 0 ? matchedCount / expNorm.length : 0;
 
   return {
     segments,
     extraChars,
     similarity,
+    coverage,
+    prefixLen,
+    expectedLen: expNorm.length,
     isExact: false,
     matchedCount,
     spoken: spkNorm.join(''),
@@ -153,37 +171,62 @@ export function diffChars(expectedWord, spokenWord, lang = 'en-US') {
 }
 
 /**
- * Độ tương đồng nhanh giữa 2 token chuẩn hóa để quyết định căn chỉnh dòng chảy STT.
+ * Độ tương đồng nhanh giữa 2 token chuẩn hóa.
  */
 export function tokenSimilarity(expectedNorm, spokenNorm, lang = 'en-US') {
   if (!expectedNorm || !spokenNorm) return 0;
   if (expectedNorm === spokenNorm) return 1;
-  if (isChinese(lang)) return 0; // Tiếng Trung mỗi token 1 chữ Hán: khớp đúng hoặc sai rõ ràng
+  if (isChinese(lang)) return 0;
   const { similarity } = diffChars(expectedNorm, spokenNorm, lang);
   return similarity;
 }
 
 /**
+ * Kiểm tra xem 1 kết quả diff không chính xác có đủ điều kiện "khớp một phần / thiếu đuôi"
+ * để cho phép tự động đi tiếp (partial) hay không.
+ *
+ * Quy tắc nghiêm ngặt:
+ * - Tiếng Trung (1 chữ Hán/token): bắt buộc khớp chính xác, không cho qua partial.
+ * - Từ rất ngắn (<= 2 ký tự, VD "má", "at", "in"): bắt buộc khớp chính xác để tránh sai thanh điệu/từ ngắn.
+ * - Từ >= 3 ký tự: cho qua nếu phần đầu khớp >= 3 ký tự (VD: "stopped" vs "stop", "walked" vs "walk")
+ *   HOẶC tỷ lệ khớp >= 50% từ mẫu VÀ similarity tổng thể >= 0.5 (tránh từ dài không liên quan lọt qua).
+ */
+export function isAcceptedPartialMatch(diff, lang = 'en-US') {
+  if (!diff || diff.isExact) return false;
+  if (isChinese(lang)) return false;
+  if (diff.expectedLen <= 2) return false;
+
+  const strongPrefix = diff.prefixLen >= 3 && diff.similarity >= 0.4;
+  const strongRatio = diff.coverage >= 0.5 && diff.similarity >= 0.5;
+  return strongPrefix || strongRatio;
+}
+
+/**
  * Tính trạng thái tổng thể của 1 từ dựa trên kết quả diff.
  */
-export function classifyDiff(diff) {
+export function classifyDiff(diff, lang = 'en-US') {
   if (diff.isExact) return 'correct';
-  if (diff.matchedCount > 0 && diff.similarity >= 0.35) return 'partial';
+  if (isAcceptedPartialMatch(diff, lang)) return 'partial';
   return 'wrong';
 }
 
 /**
- * Thuật toán căn chỉnh danh sách từ STT (spokenTokens) với đoạn mẫu (expectedTokens)
- * bắt đầu từ startIndex.
+ * Thuật toán Strict Matching căn chỉnh danh sách từ STT (spokenTokens)
+ * với đoạn mẫu (expectedTokens) bắt đầu từ startIndex.
  *
- * Nguyên tắc UX:
- * - Khớp chính xác tại con trỏ -> xanh lá, tiến con trỏ ngay.
- * - Khớp một phần (VD: "stopped" vs "stop") ->
- *   + Nếu là từ interim cuối cùng: hiển thị diff trực tiếp tại con trỏ, KHÔNG nhảy sớm
- *     để người dùng kịp đọc hết âm đuôi.
- *   + Nếu là final (hoặc người dùng đã đọc sang từ kế tiếp): chốt diff đỏ/xanh và tiến con trỏ.
- * - Nhảy cóc lookahead (1..3 từ): nếu người dùng lỡ bỏ qua 1 từ nhưng đọc đúng từ sau,
- *   tự động đánh dấu từ bị bỏ sót là đỏ (missing) và bắt kịp luồng đọc!
+ * Quy tắc:
+ * - CHỈ tự động tiến con trỏ (cursor++) khi:
+ *   1. Khớp chính xác hoàn toàn -> 'correct' (xanh lá).
+ *   2. Hoặc từ STT ghép đôi khớp chính xác (VD: "stop" + "ped" === "stopped").
+ *   3. Hoặc khớp một phần / thiếu đuôi đủ lớn (isAcceptedPartialMatch):
+ *      - Nếu là từ interim cuối cùng: hiển thị diff (xanh/đỏ) tại con trỏ, CHƯA tiến con trỏ
+ *        để người dùng có cơ hội phát âm đủ âm đuôi.
+ *      - Nếu là final (hoặc đã có từ khác theo sau): chốt 'partial' và tiến con trỏ.
+ * - KHÔNG cho qua (giữ nguyên cursor, KHÔNG đánh đỏ các từ sau hay từ hiện tại) khi nói
+ *   từ hoàn toàn không liên quan (VD mẫu "Yesterday" nhưng nói "hello"):
+ *   - Bỏ qua từ không khớp, ghi lại cảnh báo `mismatch` mới nhất để hiện cạnh Transcript.
+ *   - Tiếp tục quét các từ phía sau trong `spokenTokens` để nếu người dùng đọc dư "hello" rồi
+ *     mới đọc đúng "Yesterday" thì vẫn mở khóa được và đi tiếp!
  */
 export function alignSpokenStream({
   expectedTokens,
@@ -192,10 +235,10 @@ export function alignSpokenStream({
   finalCount,
   lang = 'en-US',
 }) {
-  const updates = {}; // { [tokenIndex]: { status, diff, spoken } }
+  const updates = {};
   let cursor = startIndex;
   let sIdx = 0;
-  const LOOKAHEAD = isChinese(lang) ? 3 : 3;
+  let lastMismatch = null;
   const totalExpected = expectedTokens.length;
 
   while (sIdx < spokenTokens.length && cursor < totalExpected) {
@@ -205,7 +248,7 @@ export function alignSpokenStream({
     const target = expectedTokens[cursor];
     const diff = diffChars(target.word, spoken, lang);
 
-    // 1. Khớp hoàn toàn tại con trỏ hiện tại
+    // 1. Khớp chính xác hoàn toàn tại con trỏ hiện tại
     if (diff.isExact) {
       updates[cursor] = {
         status: 'correct',
@@ -213,12 +256,13 @@ export function alignSpokenStream({
         spoken,
         isInterim: false,
       };
+      lastMismatch = null;
       cursor++;
       sIdx++;
       continue;
     }
 
-    // 2. Xử lý từ ghép/tách âm (VD tiếng Anh: "stopped" STT nghe thành "stop ed" hoặc "do not" vs "don't")
+    // 2. Xử lý từ bị STT tách đôi (VD tiếng Anh: "stop" + "ped" vs "stopped")
     if (!isChinese(lang) && sIdx + 1 < spokenTokens.length) {
       const mergedSpoken = spoken + spokenTokens[sIdx + 1];
       const mergedDiff = diffChars(target.word, mergedSpoken, lang);
@@ -229,26 +273,18 @@ export function alignSpokenStream({
           spoken: `${spoken} ${spokenTokens[sIdx + 1]}`,
           isInterim: false,
         };
+        lastMismatch = null;
         cursor++;
         sIdx += 2;
         continue;
       }
     }
 
-    // 3. Lookahead: kiểm tra xem người dùng có đọc sang 1..LOOKAHEAD từ phía sau không
-    let lookaheadMatch = -1;
-    const maxLook = Math.min(totalExpected - 1, cursor + LOOKAHEAD);
-    for (let k = cursor + 1; k <= maxLook; k++) {
-      if (expectedTokens[k].normalized === spoken) {
-        lookaheadMatch = k;
-        break;
-      }
-    }
-
-    // Nếu tìm thấy khớp chính xác ở từ kế tiếp trong khi từ hiện tại không đủ tương đồng
-    if (lookaheadMatch !== -1) {
-      // Nếu từ hiện tại chỉ mới là tiền tố interim chưa đọc xong của lookahead thì không nhảy vội
-      if (!isFinalToken && diff.similarity >= 0.65 && lookaheadMatch === cursor + 1 && isLastInterim) {
+    // 3. Khớp một phần / thiếu đuôi đủ lớn (VD: "stopped" vs "stop")
+    if (isAcceptedPartialMatch(diff, lang)) {
+      lastMismatch = null;
+      if (isLastInterim) {
+        // Đang đọc dở từ hiện tại: hiển thị diff xanh/đỏ trực tiếp, chưa nhảy sang từ kế
         updates[cursor] = {
           status: 'partial',
           diff,
@@ -259,43 +295,9 @@ export function alignSpokenStream({
         break;
       }
 
-      // Đánh dấu các từ bị lướt qua là thiếu (đỏ)
-      for (let m = cursor; m < lookaheadMatch; m++) {
-        const missedToken = expectedTokens[m];
-        updates[m] = {
-          status: 'wrong',
-          diff: diffChars(missedToken.word, '', lang),
-          spoken: '',
-          isInterim: false,
-        };
-      }
-      updates[lookaheadMatch] = {
-        status: 'correct',
-        diff: diffChars(expectedTokens[lookaheadMatch].word, spoken, lang),
-        spoken,
-        isInterim: false,
-      };
-      cursor = lookaheadMatch + 1;
-      sIdx++;
-      continue;
-    }
-
-    // 4. Từ interim cuối cùng: hiển thị diff thời gian thực tại con trỏ nhưng chưa đẩy cursor
-    if (isLastInterim) {
+      // Đã chốt final (hoặc đã có từ kế tiếp): cho qua với trạng thái partial (xanh + đỏ)
       updates[cursor] = {
-        status: classifyDiff(diff),
-        diff,
-        spoken,
-        isInterim: true,
-      };
-      sIdx++;
-      break;
-    }
-
-    // 5. Không phải từ interim cuối: đánh dấu partial/wrong nếu là final hoặc đã có từ tiếp theo
-    if (isFinalToken || diff.similarity >= 0.45) {
-      updates[cursor] = {
-        status: classifyDiff(diff),
+        status: 'partial',
         diff,
         spoken,
         isInterim: !isFinalToken,
@@ -305,26 +307,29 @@ export function alignSpokenStream({
       continue;
     }
 
-    // Interim nhiễu thấp: giữ preview đỏ nhẹ tại cursor và chờ thêm
-    updates[cursor] = {
-      status: classifyDiff(diff),
-      diff,
-      spoken,
-      isInterim: true,
+    // 4. Từ không liên quan / chưa khớp: KHÔNG cho qua, KHÔNG tô đỏ từ hiện tại hay các từ sau.
+    // Ghi nhận cảnh báo và tiếp tục quét để nếu phía sau có từ khớp đúng thì mở khóa ngay.
+    lastMismatch = {
+      heard: spoken,
+      expected: target.word,
+      index: cursor,
+      isInterim: !isFinalToken,
+      message: `Nghe được "${spoken}" — chưa khớp "${target.word}", hãy đọc lại hoặc bấm Bỏ qua`,
     };
     sIdx++;
-    break;
   }
 
   return {
     updates,
     nextCursor: cursor,
+    mismatch: lastMismatch,
   };
 }
 
 export const CharDiffEngine = {
   diffChars,
   tokenSimilarity,
+  isAcceptedPartialMatch,
   classifyDiff,
   alignSpokenStream,
 };

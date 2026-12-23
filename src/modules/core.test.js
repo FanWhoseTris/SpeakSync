@@ -58,10 +58,11 @@ describe('Tokenizer', () => {
   });
 });
 
-describe('CharDiffEngine', () => {
+describe('CharDiffEngine (Strict Matching)', () => {
   it('so khớp chi tiết "stopped" vs "stop" (stop xanh, ped đỏ)', () => {
     const diff = CharDiffEngine.diffChars('stopped', 'stop', 'en-US');
     assert.equal(diff.isExact, false);
+    assert.equal(CharDiffEngine.isAcceptedPartialMatch(diff, 'en-US'), true);
     assert.deepEqual(diff.segments, [
       { text: 'stop', status: 'match' },
       { text: 'ped', status: 'missing' },
@@ -79,6 +80,7 @@ describe('CharDiffEngine', () => {
   it('tìm lỗi thiếu ký tự giữa từ bằng LCS (beautiful vs beatiful)', () => {
     const diff = CharDiffEngine.diffChars('beautiful', 'beatiful', 'en-US');
     assert.equal(diff.isExact, false);
+    assert.equal(CharDiffEngine.isAcceptedPartialMatch(diff, 'en-US'), true);
     const nonMatch = diff.segments
       .filter((s) => s.status !== 'match')
       .map((s) => s.text)
@@ -86,19 +88,71 @@ describe('CharDiffEngine', () => {
     assert.equal(nonMatch, 'u');
   });
 
-  it('phát hiện sai thanh điệu tiếng Việt (má vs ma) và khớp NFC/NFD', () => {
+  it('phát hiện sai thanh điệu tiếng Việt (má vs ma) và KHÔNG cho qua partial', () => {
     const nfcExact = CharDiffEngine.diffChars('tiếng', 'tie\u0302\u0301ng', 'vi-VN');
     assert.equal(nfcExact.isExact, true);
 
     const toneMiss = CharDiffEngine.diffChars('má', 'ma', 'vi-VN');
     assert.equal(toneMiss.isExact, false);
+    assert.equal(CharDiffEngine.isAcceptedPartialMatch(toneMiss, 'vi-VN'), false);
     assert.deepEqual(toneMiss.segments, [
       { text: 'm', status: 'match' },
       { text: 'á', status: 'wrong' },
     ]);
   });
 
-  it('căn chỉnh dòng chảy STT: interim giữ tại con trỏ, final tiến con trỏ', () => {
+  it('KHÔNG cho qua khi nói "Hello, hello, hello." trước "Yesterday morning, she stopped"', () => {
+    const tokens = Tokenizer.tokenizeText('Yesterday morning, she stopped', 'en-US');
+    const spoken = Tokenizer.tokenizeTranscript('Hello, hello, hello.', 'en-US');
+    const res = CharDiffEngine.alignSpokenStream({
+      expectedTokens: tokens,
+      spokenTokens: spoken,
+      startIndex: 0,
+      finalCount: spoken.length,
+      lang: 'en-US',
+    });
+
+    assert.equal(res.nextCursor, 0);
+    assert.deepEqual(res.updates, {});
+    assert.ok(res.mismatch);
+    assert.equal(res.mismatch.heard, 'hello');
+    assert.equal(res.mismatch.expected, 'Yesterday');
+  });
+
+  it('mở khóa đi tiếp khi đọc dư "hello" trước rồi mới đọc đúng "Yesterday"', () => {
+    const tokens = Tokenizer.tokenizeText('Yesterday morning, she stopped', 'en-US');
+    const spoken = Tokenizer.tokenizeTranscript('Hello, hello, yesterday', 'en-US');
+    const res = CharDiffEngine.alignSpokenStream({
+      expectedTokens: tokens,
+      spokenTokens: spoken,
+      startIndex: 0,
+      finalCount: spoken.length,
+      lang: 'en-US',
+    });
+
+    assert.equal(res.nextCursor, 1);
+    assert.equal(res.updates[0].status, 'correct');
+    assert.equal(res.updates[1], undefined);
+    assert.equal(res.mismatch, null);
+  });
+
+  it('không tự nhảy cóc qua từ chưa đọc khi người dùng nhảy sang từ phía sau', () => {
+    const streamTokens = Tokenizer.tokenizeText('she stopped quickly', 'en-US');
+    const res = CharDiffEngine.alignSpokenStream({
+      expectedTokens: streamTokens,
+      spokenTokens: ['she', 'quickly'],
+      startIndex: 0,
+      finalCount: 2,
+      lang: 'en-US',
+    });
+    assert.equal(res.updates[0].status, 'correct');
+    assert.equal(res.updates[1], undefined);
+    assert.equal(res.nextCursor, 1);
+    assert.equal(res.mismatch?.heard, 'quickly');
+    assert.equal(res.mismatch?.expected, 'stopped');
+  });
+
+  it('căn chỉnh dòng chảy STT: partial interim giữ tại con trỏ, partial final tiến con trỏ', () => {
     const streamTokens = Tokenizer.tokenizeText('she stopped quickly', 'en-US');
 
     const interim = CharDiffEngine.alignSpokenStream({
@@ -110,6 +164,7 @@ describe('CharDiffEngine', () => {
     });
     assert.equal(interim.updates[0].status, 'correct');
     assert.equal(interim.updates[1].status, 'partial');
+    assert.equal(interim.updates[1].isInterim, true);
     assert.equal(interim.nextCursor, 1);
 
     const finalRes = CharDiffEngine.alignSpokenStream({
@@ -120,22 +175,8 @@ describe('CharDiffEngine', () => {
       lang: 'en-US',
     });
     assert.equal(finalRes.updates[1].status, 'partial');
+    assert.equal(finalRes.updates[1].isInterim, false);
     assert.equal(finalRes.nextCursor, 2);
-  });
-
-  it('tự động bắt kịp luồng đọc (lookahead) khi người dùng bỏ sót 1 từ', () => {
-    const streamTokens = Tokenizer.tokenizeText('she stopped quickly', 'en-US');
-    const look = CharDiffEngine.alignSpokenStream({
-      expectedTokens: streamTokens,
-      spokenTokens: ['she', 'quickly'],
-      startIndex: 0,
-      finalCount: 2,
-      lang: 'en-US',
-    });
-    assert.equal(look.updates[0].status, 'correct');
-    assert.equal(look.updates[1].status, 'wrong');
-    assert.equal(look.updates[2].status, 'correct');
-    assert.equal(look.nextCursor, 3);
   });
 
   it('khớp từ bị STT tách đôi ("stop" + "ped" vs "stopped")', () => {
@@ -150,5 +191,6 @@ describe('CharDiffEngine', () => {
     assert.equal(res.updates[1].status, 'correct');
     assert.equal(res.updates[2].status, 'correct');
     assert.equal(res.nextCursor, 3);
+    assert.equal(res.mismatch, null);
   });
 });

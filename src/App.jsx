@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Header } from './components/Header.jsx';
 import { StatusBanner } from './components/StatusBanner.jsx';
 import { InputPanel } from './components/InputPanel.jsx';
+import { TranscriptPanel } from './components/TranscriptPanel.jsx';
 import { PracticeStage } from './components/PracticeStage.jsx';
 import { ControlBar } from './components/ControlBar.jsx';
 import { DictionaryPopover } from './components/DictionaryPopover.jsx';
@@ -74,6 +75,7 @@ export default function App() {
 
   const [fullFinal, setFullFinal] = useState('');
   const [segmentInterim, setSegmentInterim] = useState('');
+  const [mismatch, setMismatch] = useState(null);
 
   const [dictTarget, setDictTarget] = useState(null);
   const [scoreSummary, setScoreSummary] = useState(null);
@@ -153,7 +155,7 @@ export default function App() {
       const combined = [...finalWords, ...interimWords];
       if (!combined.length) return;
 
-      const { updates, nextCursor } = CharDiffEngine.alignSpokenStream({
+      const { updates, nextCursor, mismatch: nextMismatch } = CharDiffEngine.alignSpokenStream({
         expectedTokens: activeTokens,
         spokenTokens: combined,
         startIndex: anchorIndexRef.current,
@@ -161,16 +163,31 @@ export default function App() {
         lang: curLang,
       });
 
-      if (Object.keys(updates).length > 0) {
-        setTokenStates((prev) => {
-          const next = { ...prev };
-          for (const [k, val] of Object.entries(updates)) {
-            next[k] = val;
+      setMismatch(nextMismatch || null);
+
+      setTokenStates((prev) => {
+        let changed = false;
+        const next = { ...prev };
+
+        // Xóa trạng thái preview interim cũ (từ anchor trở đi) nếu không còn khớp ở lượt này
+        const anchor = anchorIndexRef.current;
+        for (const [k, val] of Object.entries(next)) {
+          const idx = Number(k);
+          if (idx >= anchor && val?.isInterim && !(k in updates)) {
+            delete next[k];
+            changed = true;
           }
-          tokenStatesRef.current = next;
-          return next;
-        });
-      }
+        }
+
+        for (const [k, val] of Object.entries(updates)) {
+          next[k] = val;
+          changed = true;
+        }
+
+        if (!changed) return prev;
+        tokenStatesRef.current = next;
+        return next;
+      });
 
       if (nextCursor !== currentIndexRef.current) {
         const clamped = Math.min(nextCursor, activeTokens.length);
@@ -257,6 +274,7 @@ export default function App() {
       anchorIndexRef.current = 0;
       setFullFinal('');
       setSegmentInterim('');
+      setMismatch(null);
       resetTimer();
       speechRef.current?.clearAll();
       if (nextText !== null) {
@@ -274,7 +292,9 @@ export default function App() {
     originalTokensBackupRef.current = null;
     originalTextBackupRef.current = '';
     resetPracticeState(newTokens, trimmed);
-    setInputExpanded(false);
+    if (window.innerWidth <= 960) {
+      setInputExpanded(false);
+    }
     setBanner(null);
   }, [draftText, lang, resetPracticeState]);
 
@@ -313,6 +333,7 @@ export default function App() {
     anchorIndexRef.current = clamped;
     setCurrentIndex(clamped);
     setSegmentInterim('');
+    setMismatch(null);
     speechRef.current?.resetAnchor();
   }, []);
 
@@ -355,6 +376,7 @@ export default function App() {
     anchorIndexRef.current = nextIdx;
     setCurrentIndex(nextIdx);
     setSegmentInterim('');
+    setMismatch(null);
     speechRef.current?.resetAnchor();
   }, []);
 
@@ -457,9 +479,16 @@ export default function App() {
     setDictTarget({ index: idx, token, rect: null });
   }, [handleSpeakWord]);
 
+  const handlePlayCurrentWord = useCallback(() => {
+    if (!tokensRef.current.length) return;
+    const idx = Math.min(currentIndexRef.current, tokensRef.current.length - 1);
+    handleSpeakWord(tokensRef.current[idx].word);
+  }, [handleSpeakWord]);
+
   const handleClearTranscript = useCallback(() => {
     setFullFinal('');
     setSegmentInterim('');
+    setMismatch(null);
     speechRef.current?.clearAll();
   }, []);
 
@@ -621,57 +650,69 @@ export default function App() {
         onDismiss={() => setBanner(null)}
       />
 
-      <InputPanel
-        lang={lang}
-        draftText={draftText}
-        onDraftChange={setDraftText}
-        onLoadText={handleLoadText}
-        onSelectSample={handleSelectSample}
-        isExpanded={inputExpanded}
-        onToggleExpand={() => setInputExpanded((prev) => !prev)}
-        tokenCount={tokens.length}
-      />
+      <div className="workspace-grid">
+        <aside className="sidebar-col">
+          <InputPanel
+            lang={lang}
+            draftText={draftText}
+            onDraftChange={setDraftText}
+            onLoadText={handleLoadText}
+            onSelectSample={handleSelectSample}
+            isExpanded={inputExpanded}
+            onToggleExpand={() => setInputExpanded((prev) => !prev)}
+            tokenCount={tokens.length}
+          />
 
-      <PracticeStage
-        tokens={tokens}
-        tokenStates={tokenStates}
-        currentIndex={currentIndex}
-        lang={lang}
-        showPinyin={showPinyin}
-        speechState={speechState}
-        retryMode={retryMode}
-        onExitRetryMode={handleExitRetryMode}
-        onTokenClick={handleTokenClick}
-        fullFinal={fullFinal}
-        segmentInterim={segmentInterim}
-        onClearTranscript={handleClearTranscript}
-        stats={stats}
-        chunks={chunks}
-        chunkMode={chunkMode}
-        currentChunkIndex={currentChunkIndex}
-        onPrevChunk={handlePrevChunk}
-        onNextChunk={handleNextChunk}
-        onToggleChunkMode={handleToggleChunkMode}
-      />
+          <TranscriptPanel
+            speechState={speechState}
+            fullFinal={fullFinal}
+            segmentInterim={segmentInterim}
+            mismatch={mismatch}
+            onClearTranscript={handleClearTranscript}
+          />
+        </aside>
 
-      <ControlBar
-        isListening={isListening}
-        isSpeaking={isSpeaking}
-        speechSupported={speechSupported}
-        hasTokens={tokens.length > 0}
-        canSkip={currentIndex < tokens.length}
-        canPrevWrong={currentIndex > 0}
-        speechRate={speechRate}
-        onRateChange={setSpeechRate}
-        onToggleMic={toggleMic}
-        onSkip={handleSkip}
-        onPrevWrong={handlePrevWrong}
-        onFinishAndScore={handleFinishAndScore}
-        onPlayAll={handlePlayAll}
-        onStopTTS={handleStopTTS}
-        onLookupCurrent={handleLookupCurrent}
-        onResetSession={handleResetSession}
-      />
+        <main className="main-col">
+          <PracticeStage
+            tokens={tokens}
+            tokenStates={tokenStates}
+            currentIndex={currentIndex}
+            lang={lang}
+            showPinyin={showPinyin}
+            speechState={speechState}
+            retryMode={retryMode}
+            onExitRetryMode={handleExitRetryMode}
+            onTokenClick={handleTokenClick}
+            stats={stats}
+            chunks={chunks}
+            chunkMode={chunkMode}
+            currentChunkIndex={currentChunkIndex}
+            onPrevChunk={handlePrevChunk}
+            onNextChunk={handleNextChunk}
+            onToggleChunkMode={handleToggleChunkMode}
+          />
+
+          <ControlBar
+            isListening={isListening}
+            isSpeaking={isSpeaking}
+            speechSupported={speechSupported}
+            hasTokens={tokens.length > 0}
+            canSkip={currentIndex < tokens.length}
+            canPrevWrong={currentIndex > 0}
+            speechRate={speechRate}
+            onRateChange={setSpeechRate}
+            onToggleMic={toggleMic}
+            onSkip={handleSkip}
+            onPrevWrong={handlePrevWrong}
+            onFinishAndScore={handleFinishAndScore}
+            onPlayAll={handlePlayAll}
+            onPlayCurrentWord={handlePlayCurrentWord}
+            onStopTTS={handleStopTTS}
+            onLookupCurrent={handleLookupCurrent}
+            onResetSession={handleResetSession}
+          />
+        </main>
+      </div>
 
       <DictionaryPopover
         target={dictTarget}

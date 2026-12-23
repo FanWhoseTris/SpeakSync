@@ -30,18 +30,18 @@ export function InputPanel({
         }}
       >
         <div className="input-panel-title">
-          <FileText size={17} color="var(--color-accent)" />
-          <span>Văn bản mẫu luyện đọc</span>
+          <FileText size={16} color="var(--color-accent)" style={{ flexShrink: 0 }} />
+          <span>Văn bản mẫu</span>
           {tokenCount > 0 && (
-            <span className="input-hint" style={{ fontWeight: 500 }}>
-              ({tokenCount} {isChinese(lang) ? 'chữ Hán' : 'từ'})
+            <span className="input-hint" style={{ fontWeight: 500, whiteSpace: 'nowrap' }}>
+              ({tokenCount} {isChinese(lang) ? 'chữ' : 'từ'})
             </span>
           )}
         </div>
         <button
           type="button"
           className="icon-btn"
-          style={{ height: 30, padding: '0 8px' }}
+          style={{ height: 28, padding: '0 8px', fontSize: '0.76rem', whiteSpace: 'nowrap', flexShrink: 0 }}
           onClick={(e) => {
             e.stopPropagation();
             onToggleExpand();
@@ -89,12 +89,12 @@ export function InputPanel({
           <div className="input-actions">
             <span className="input-hint">
               {isChinese(lang)
-                ? 'Tự động tách từng chữ Hán và sinh phiên âm Pinyin theo ngữ cảnh.'
-                : 'Tự động tách theo từ; giữ hiển thị dấu câu nhưng bỏ qua dấu câu khi chấm phát âm.'}
+                ? 'Tự động tách từng chữ Hán kèm Pinyin.'
+                : 'Bỏ qua dấu câu khi chấm phát âm.'}
             </span>
             <button
               type="button"
-              className="btn btn-primary"
+              className="btn btn-primary btn-load"
               onClick={onLoadText}
               disabled={!draftText.trim()}
             >
